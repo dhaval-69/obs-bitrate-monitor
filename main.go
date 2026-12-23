@@ -5,8 +5,12 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
-	"github.com/gorilla/websocket"
 	"log"
+	"time"
+
+	//"time"
+
+	"github.com/gorilla/websocket"
 
 	"obs_bitrate_monitor/Credential"
 	"obs_bitrate_monitor/Structs"
@@ -33,14 +37,7 @@ func main() {
 	AuthenticatingConnection(conn)
 	mess = ReadMessage(conn)
 
-	res := SendRequest(conn, "GetStreamStatus", "request-1")
-	err = json.Unmarshal(res, &op7)
-	if err != nil {
-		log.Fatal("Unmarshal Error: ", err)
-	}
-	fmt.Printf("%+v\n", op7.D.ResponseData)
-	defer conn.Close()
-
+	loop(conn)
 
 }
 
@@ -74,8 +71,8 @@ func AuthenticatingConnection(conn *websocket.Conn) {
 	}
 	err = conn.WriteMessage(websocket.TextMessage, data)
 }
-func SendRequest(conn *websocket.Conn,requestType string, requestId string) []byte {
-	op6.Op = 6 
+func SendRequest(conn *websocket.Conn, requestType string, requestId string) []byte {
+	op6.Op = 6
 	op6.D.RequestType = requestType
 	op6.D.RequestID = requestId
 	mess, err := json.Marshal(op6)
@@ -86,6 +83,41 @@ func SendRequest(conn *websocket.Conn,requestType string, requestId string) []by
 	if err != nil {
 		log.Fatal("WriteMessage Error: ", err)
 	}
-	res:= ReadMessage(conn)
+	res := ReadMessage(conn)
 	return res
+}
+func RecieveData(conn *websocket.Conn) Structs.Opcode_7 {
+	res := SendRequest(conn, "GetStreamStatus", "request-1")
+	err := json.Unmarshal(res, &op7)
+	if err != nil {
+		log.Println("Unmarshal Error: ", err)
+	}
+	return op7
+}
+func CalculateBitrate(previousByte int64, currentByte int64, elaspedTime float64) float64 {
+	diff_bit := (currentByte - previousByte) * 8
+	bitrate := float64(diff_bit) / (elaspedTime * 1000)
+	return bitrate
+}
+func loop(conn *websocket.Conn) {
+	data := RecieveData(conn)
+	var bitrate float64
+	previousByte := data.D.ResponseData.OutputBytes
+	previousTime := time.Now()
+	for {
+		data = RecieveData(conn)
+		currentByte := data.D.ResponseData.OutputBytes
+		currentTime := time.Now()
+		elaspedTime := currentTime.Sub(previousTime).Seconds()
+		if elaspedTime > 0 && currentByte > previousByte {
+			bitrate = CalculateBitrate(previousByte, currentByte, elaspedTime)
+		} else if currentByte < previousByte {
+			bitrate = 0
+		}
+
+		fmt.Printf("%.0f kbps | Current Byte: %v | Previous Byte: %v\n", bitrate, currentByte, previousByte)
+		previousByte = currentByte
+		previousTime = currentTime
+		time.Sleep(time.Second)
+	}
 }
